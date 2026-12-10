@@ -24,6 +24,33 @@ const sdkHttpFailure = z.object({
   response: z.object({ status: z.number(), headers: z.unknown(), data: z.unknown() }),
 });
 
+const sdkTransportFailure = z.object({
+  code: z.unknown().optional(),
+  cause: z.unknown().optional(),
+});
+
+const transportMessages = new Map([
+  ["ENOTFOUND", "Nango proxy hostname could not be resolved."],
+  ["EAI_AGAIN", "Nango proxy DNS lookup was temporarily unavailable."],
+  ["ECONNREFUSED", "Nango proxy connection was refused."],
+  ["ECONNRESET", "Nango proxy connection was reset."],
+  ["ECONNABORTED", "Nango proxy request timed out."],
+  ["ETIMEDOUT", "Nango proxy request timed out."],
+  ["ERR_CANCELED", "Nango proxy request was cancelled."],
+]);
+
+function safeTransportCause(error: unknown) {
+  const parsed = sdkTransportFailure.safeParse(error);
+  if (!parsed.success) return undefined;
+  const cause = sdkTransportFailure.safeParse(parsed.data.cause);
+  for (const code of [cause.success ? cause.data.code : undefined, parsed.data.code]) {
+    if (typeof code !== "string") continue;
+    const message = transportMessages.get(code);
+    if (message) return Object.assign(new Error(message), { code });
+  }
+  return undefined;
+}
+
 function responseHeaders(headers: unknown): Record<string, string> {
   if (!headers || typeof headers !== "object") return {};
   const entries: [string, string][] = [];
@@ -57,7 +84,7 @@ export async function getSlackConversationInfo(
     params: { channel: input.channelId },
   }).catch((error: unknown) => {
     const failure = sdkHttpFailure.safeParse(error);
-    if (!failure.success) throw new NangoProxyTransportError(endpoint, undefined);
+    if (!failure.success) throw new NangoProxyTransportError(endpoint, safeTransportCause(error));
     const { status, headers, data } = failure.data.response;
     throw new NangoProxyFailureError({
       status, headers: responseHeaders(headers), data,

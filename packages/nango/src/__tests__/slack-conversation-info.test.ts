@@ -87,7 +87,9 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
   await assert.rejects(getSlackConversationInfo(client, input), (error: unknown) => {
     assert(error instanceof NangoProxyTransportError);
     assert(isNangoProxyError(error));
-    assert.equal(error.cause, undefined);
+    assert(error.cause instanceof Error);
+    assert.equal(error.cause.message, "Nango proxy connection was reset.");
+    assert.equal(Reflect.get(error.cause, "code"), "ECONNRESET");
     return true;
   });
   const expectedRequest = {
@@ -95,4 +97,33 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
     connection: "demo-connection", provider: "slack-demo",
   };
   assert.deepEqual(requests, Array.from({ length: malformedReplies.length + 4 }, () => expectedRequest));
+});
+
+test("transport diagnostics keep approved codes without retaining SDK error details", async () => {
+  const connectionInput = { connectionId: "demo-connection", providerConfigKey: "slack-demo", channelId: "CDEMO" };
+  const rawCause = Object.assign(new Error("synthetic cause containing private details"), { code: "ENOTFOUND" });
+  const rawError = Object.assign(new Error("synthetic SDK failure containing private details", { cause: rawCause }), {
+    code: "ERR_NETWORK",
+    config: { headers: { authorization: "synthetic-key" } },
+  });
+
+  await assert.rejects(getSlackConversationInfo({
+    proxy: async () => { throw rawError; },
+  }, connectionInput), (error: unknown) => {
+    assert(error instanceof NangoProxyTransportError);
+    assert(error.cause instanceof Error);
+    assert.equal(error.cause.message, "Nango proxy hostname could not be resolved.");
+    assert.deepEqual(Object.keys(error.cause), ["code"]);
+    assert.equal(Reflect.get(error.cause, "code"), "ENOTFOUND");
+    assert.equal(error.cause.cause, undefined);
+    return true;
+  });
+
+  await assert.rejects(getSlackConversationInfo({
+    proxy: async () => { throw Object.assign(new Error("unknown failure"), { code: "unknown" }); },
+  }, connectionInput), (error: unknown) => {
+    assert(error instanceof NangoProxyTransportError);
+    assert.equal(error.cause, undefined);
+    return true;
+  });
 });
