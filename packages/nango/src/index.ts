@@ -41,6 +41,8 @@ export {
   normalizeNangoConnection,
 } from "./connections.js";
 export { createNangoConnectSession } from "./connect-session.js";
+export { getSlackConversationInfo } from "./slack-conversation-info.js";
+export type { SlackConversationInfoInput, SlackConversationInfoResponse } from "./slack-conversation-info.js";
 export { GithubRepositoryTokenError, mintGithubRepositoryToken, revokeGithubRepositoryToken } from "./github-repository-token.js";
 export type { GithubRepositoryToken, GithubRepositoryTokenErrorCode, GithubRepositoryTokenRequest } from "./github-repository-token.js";
 export {
