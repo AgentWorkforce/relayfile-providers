@@ -3,7 +3,12 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
 import { Nango } from "@nangohq/node";
-import { getSlackConversationInfo, isNangoProxyError, NangoProxyFailureError } from "../index.js";
+import {
+  getSlackConversationInfo,
+  isNangoProxyError,
+  NangoProxyFailureError,
+  NangoProxyTransportError,
+} from "../index.js";
 
 test("looks up one Slack conversation through the Nango SDK", async (t) => {
   const requests: Array<{
@@ -20,11 +25,11 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
     { ok: true, channel: {} },
     { ok: false },
   ];
-  const responses = [
+  const responses: Array<{ status: number; data: unknown; headers?: Record<string, string> }> = [
     { status: 200, data: { ok: true, channel: { id: "CDEMO", name: "pilot", is_channel: true, is_member: true } } },
     { status: 200, data: { ok: false, error: "missing_scope" } },
     ...malformedReplies.map((data) => ({ status: 200, data })),
-    { status: 429, data: { ok: false, error: "ratelimited" } },
+    { status: 429, data: { ok: false, error: "ratelimited" }, headers: { "retry-after": "15" } },
   ];
   const server = createServer((request, response) => {
     requests.push({
@@ -34,8 +39,12 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
       provider: request.headers["provider-config-key"],
     });
     const fixture = responses.shift();
-    response.writeHead(fixture?.status ?? 500, { "content-type": "application/json" });
-    response.end(JSON.stringify(fixture?.data ?? null));
+    if (!fixture) {
+      request.socket.destroy();
+      return;
+    }
+    response.writeHead(fixture.status, { "content-type": "application/json", ...fixture.headers });
+    response.end(JSON.stringify(fixture.data));
   });
   server.listen(0, "127.0.0.1");
   t.after(() => {
@@ -68,14 +77,22 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
     });
   }
   await assert.rejects(getSlackConversationInfo(client, input), (error: unknown) => {
-    const failure = error as { response?: { status?: number; data?: unknown } };
-    assert.equal(failure.response?.status, 429);
-    assert.deepEqual(failure.response?.data, { ok: false, error: "ratelimited" });
+    assert(error instanceof NangoProxyFailureError);
+    assert(isNangoProxyError(error));
+    assert.equal(error.response.status, 429);
+    assert.equal(error.response.headers["retry-after"], "15");
+    assert.deepEqual(error.response.data, { ok: false, error: "ratelimited" });
+    return true;
+  });
+  await assert.rejects(getSlackConversationInfo(client, input), (error: unknown) => {
+    assert(error instanceof NangoProxyTransportError);
+    assert(isNangoProxyError(error));
+    assert.equal(error.cause, undefined);
     return true;
   });
   const expectedRequest = {
     method: "GET", url: "/proxy/conversations.info?channel=CDEMO",
     connection: "demo-connection", provider: "slack-demo",
   };
-  assert.deepEqual(requests, Array.from({ length: malformedReplies.length + 3 }, () => expectedRequest));
+  assert.deepEqual(requests, Array.from({ length: malformedReplies.length + 4 }, () => expectedRequest));
 });
