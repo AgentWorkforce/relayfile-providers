@@ -1,23 +1,24 @@
 import type { Nango } from "@nangohq/node";
 import { z } from "zod";
-import { NangoProxyError } from "./errors.js";
+import { NangoProxyFailureError } from "./errors.js";
 
-const slackConversationResponse = z.looseObject({
-  ok: z.boolean().optional(),
-  error: z.string().optional(),
-  channel: z.looseObject({
-    id: z.string().optional(),
-    name: z.string().optional(),
-    name_normalized: z.string().optional(),
-    user: z.string().optional(),
-    is_archived: z.boolean().optional(),
-    is_channel: z.boolean().optional(),
-    is_group: z.boolean().optional(),
-    is_im: z.boolean().optional(),
-    is_member: z.boolean().optional(),
-    is_mpim: z.boolean().optional(),
-  }).optional(),
+const slackConversation = z.looseObject({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  name_normalized: z.string().optional(),
+  user: z.string().optional(),
+  is_archived: z.boolean().optional(),
+  is_channel: z.boolean().optional(),
+  is_group: z.boolean().optional(),
+  is_im: z.boolean().optional(),
+  is_member: z.boolean().optional(),
+  is_mpim: z.boolean().optional(),
 });
+
+const slackConversationResponse = z.discriminatedUnion("ok", [
+  z.looseObject({ ok: z.literal(true), channel: slackConversation }),
+  z.looseObject({ ok: z.literal(false), error: z.string().min(1) }),
+]);
 
 export type SlackConversationInfoInput = {
   connectionId: string;
@@ -42,10 +43,13 @@ export async function getSlackConversationInfo(
   });
   const parsed = slackConversationResponse.safeParse(response.data);
   if (!parsed.success) {
-    throw new NangoProxyError("Slack conversations.info returned an invalid response.", {
-      code: "PROXY_FAILURE_ERROR",
-      endpoint,
+    throw new NangoProxyFailureError({
       status: response.status,
+      headers: {},
+      data: response.data,
+    }, {
+      endpoint,
+      cause: new Error("Slack conversations.info returned an invalid response."),
     });
   }
   return { status: response.status, data: parsed.data };

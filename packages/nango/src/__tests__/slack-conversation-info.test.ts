@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
 import { Nango } from "@nangohq/node";
-import { getSlackConversationInfo } from "../index.js";
+import { getSlackConversationInfo, isNangoProxyError, NangoProxyFailureError } from "../index.js";
 
 test("looks up one Slack conversation through the Nango SDK", async (t) => {
   const requests: Array<{
@@ -12,10 +12,18 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
     connection: string | string[] | undefined;
     provider: string | string[] | undefined;
   }> = [];
+  const malformedReplies = [
+    "unexpected response",
+    {},
+    { unrelated: true },
+    { ok: true },
+    { ok: true, channel: {} },
+    { ok: false },
+  ];
   const responses = [
     { status: 200, data: { ok: true, channel: { id: "CDEMO", name: "pilot", is_channel: true, is_member: true } } },
     { status: 200, data: { ok: false, error: "missing_scope" } },
-    { status: 200, data: "unexpected response" },
+    ...malformedReplies.map((data) => ({ status: 200, data })),
     { status: 429, data: { ok: false, error: "ratelimited" } },
   ];
   const server = createServer((request, response) => {
@@ -50,10 +58,15 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
   assert.deepEqual(await getSlackConversationInfo(client, input), {
     status: 200, data: { ok: false, error: "missing_scope" },
   });
-  await assert.rejects(getSlackConversationInfo(client, input), {
-    message: "Slack conversations.info returned an invalid response.",
-    status: 200,
-  });
+  for (const data of malformedReplies) {
+    await assert.rejects(getSlackConversationInfo(client, input), (error: unknown) => {
+      assert(error instanceof NangoProxyFailureError);
+      assert(isNangoProxyError(error));
+      assert.equal(error.response.status, 200);
+      assert.deepEqual(error.response.data, data);
+      return true;
+    });
+  }
   await assert.rejects(getSlackConversationInfo(client, input), (error: unknown) => {
     const failure = error as { response?: { status?: number; data?: unknown } };
     assert.equal(failure.response?.status, 429);
@@ -64,5 +77,5 @@ test("looks up one Slack conversation through the Nango SDK", async (t) => {
     method: "GET", url: "/proxy/conversations.info?channel=CDEMO",
     connection: "demo-connection", provider: "slack-demo",
   };
-  assert.deepEqual(requests, Array.from({ length: 4 }, () => expectedRequest));
+  assert.deepEqual(requests, Array.from({ length: malformedReplies.length + 3 }, () => expectedRequest));
 });
